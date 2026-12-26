@@ -46,10 +46,12 @@ Test server on the same machine, 600 MB file, checksum correct every time:
 | Refuses extra connections | 60 s | 60 s |
 | Blocks you for 20 s at 5 connections | not tested | 72 s, complete |
 
-A 1 GB file from a public server took 47-49 s with one connection and 15 s with
-an earlier build that allowed 16. **Sixteen is too many for real use:** on another
-line, that same server stopped answering during such a test. That is why the
-limit is six.
+A 1 GB file from a public server (OVH), on a cloud machine, two runs each: 59 and
+63 s with one connection, 16 and 19 s with six. All four files had the same
+checksum.
+
+An earlier build allowed 16 connections. On another line, that server stopped
+answering during such a test, so the limit is now six.
 
 ## What it does
 
@@ -129,7 +131,7 @@ Close Zen (Tern) first. The files are in `windows`:
 |---|---|---|
 | `compare-stock.cmd` | Plain Zen against Tern, clean profiles. Writes `results\` | 20 min |
 | `update-and-test.cmd` | Installs, then tests YouTube and downloads | 5 min |
-| `test-downloads.cmd` | 1 GB file, 1 connection against 6. Uses 4 GB of traffic | 3 min |
+| `test-downloads.cmd` | 1 GB file, 1 connection against 6. Uses 4 GB of traffic | 4 min |
 | `compare-gpus.cmd` | Both graphics chips of a laptop | 6 min |
 | `ram.cmd` | Memory of each process now | - |
 | `test.cmd` | Memory with the squeezer off and on | 4 min |

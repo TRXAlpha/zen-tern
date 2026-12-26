@@ -12,7 +12,7 @@ const read = f => {
   }
 };
 const VIDEO = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
-const FILE = "https://fsn1-speed.hetzner.com/1GB.bin";
+const FILE = "https://proof.ovh.net/files/1Gb.dat";
 const ASK = `(() => {
   const v = content.document.querySelector("video");
   const p = content.wrappedJSObject.document.getElementById("movie_player");
@@ -126,11 +126,11 @@ export async function run(win, out) {
     if (warm) throw "warm-up only";
     if (Services.env.get("TERN_TEST_DOWNLOADS")) {
       res.downloads = [];
-      for (const n of [1, 6, 6, 1]) {
+      for (const n of [1, 6, 1, 6]) {
         res.downloads.push(await download(n));
         await save();
         if (res.downloads.at(-1).error) break; // do not hammer a server that says no
-        await sleep(10000);
+        await sleep(30000);
       }
       res.state = "done";
       await save();

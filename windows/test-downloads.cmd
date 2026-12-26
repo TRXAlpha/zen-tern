@@ -7,7 +7,7 @@ if errorlevel 1 (type install-log.txt & timeout /t 15 & exit /b 1)
 del test-downloads.json 2>nul
 set TERN_TEST_DOWNLOADS=1
 set TERN_PROFILE=%LOCALAPPDATA%\ZenTern\test-tern
-echo Testing. This takes about 3 minutes.
+echo Testing. This takes about 4 minutes.
 start "" /wait "%LOCALAPPDATA%\ZenTern\zen-tern.exe" --selftest "%~dp0test-downloads.json"
 rmdir /s /q "%LOCALAPPDATA%\ZenTern\test-tern"
 echo Done.
