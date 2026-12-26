@@ -1,98 +1,142 @@
 # Tern for Zen
 
-An add-on layer for the [Zen browser](https://zen-browser.app). It copies the
-official Zen and adds memory, power and download changes. Zen's engine and UI
-stay as they are. It installs beside your own Zen, with its own profile.
+**The [Zen browser](https://zen-browser.app), with less memory use on YouTube
+and less wasted power.** Same engine, same look, same features.
 
-This is an unofficial project. It is not made or supported by the Zen team.
-No Zen files are in this repository.
+Tern copies the official Zen and adds a small layer on top. It installs beside
+your own Zen, with its own profile. Windows and Linux.
 
-## What it adds
+> Unofficial. Not made or supported by the Zen team. This repository contains
+> no Zen files.
 
+## Results
+
+One 1080p60 YouTube video playing. Same Zen 1.28b, same add-ons (uBlock Origin,
+Bitwarden), clean profiles, two runs each. RAM is what Task Manager shows for all
+Zen processes together.
+
+| Setup | Run 1 | Run 2 | Average |
+|---|---|---|---|
+| Plain Zen | 965 MB | 811 MB | 888 MB |
+| Tern, normal YouTube | 894 MB | 818 MB | 856 MB |
+| **Tern, lite YouTube (default)** | **645 MB** | **696 MB** | **671 MB** |
+
+What this means:
+
+- With one YouTube tab, Tern used **about 24% less RAM** than plain Zen.
+- Almost all of that comes from lite YouTube. Without it, Tern and plain Zen are
+  about the same here.
+- By Gecko's own count, which includes memory that Windows moved out of RAM, the
+  difference is smaller: 1,312 MB against 1,165 MB, or 11%.
+- No setup dropped a frame.
+
+Limits of the test: one laptop (NVIDIA T1200, 3440x1440), two runs, and other
+windows covered Zen, which helps Tern because it only trims the main process in
+the background. Run it on your own PC: `windows\compare-stock.cmd`.
+
+## What it does
+
+**YouTube**
+- Lite mode removes comments, side recommendations, Shorts shelves and previews
+  on hover *before* the page builds them. Player, search, subscriptions, playlists
+  and live chat stay.
+- Turns AV1 off on NVIDIA chips that cannot decode it, so that YouTube sends VP9.
+  On the test laptop the video decoder went from about 36% of a CPU core to 0.1%.
+
+**Memory**
 - Tabs you left 5 minutes ago go to sleep. The last 4 you used stay awake.
 - Memory of idle processes goes back to the system. The tab in use and a playing
   video are not touched.
-- Tracker blocking, uBlock Origin and Bitwarden, installed on first start.
-- Silent videos in hidden tabs are paused.
+
+**Power**
+- Silent videos in hidden tabs are paused, and go on when you return.
 - On battery, after 30 s without input and with no video, the screen is redrawn
   10 times a second instead of 60.
-- AV1 is turned off when the graphics chip cannot decode it. Sites then send VP9.
-- Large downloads can use up to 12 connections, if a trial shows it is faster.
+
+**Privacy**
+- Tracker blocking is on. uBlock Origin and Bitwarden install on first start.
 
 ## Install
 
-**Windows** (Zen must be installed; no admin rights needed)
+### Windows
 
-    windows\install.cmd
+Zen must already be installed. No admin rights needed.
 
-It installs to `%LOCALAPPDATA%\ZenTern` and builds the small launcher from
-`zen-tern.cs` with the compiler inside Windows. Remove it with `uninstall.cmd`.
+1. Download this repository (Code > Download ZIP) and unzip it.
+2. Close Zen (Tern) if it is open.
+3. Double-click `windows\install.cmd`.
+4. Open **Zen (Tern)** from the Start menu.
 
-**Linux** (64-bit; downloads the official Zen and checks its SHA-256)
+It installs to `%LOCALAPPDATA%\ZenTern`. The launcher is built on your PC from
+`windows\zen-tern.cs`, with the compiler inside Windows. To update, run
+`install.cmd` again. To remove it, run `uninstall.cmd`.
 
-    ./linux/install.sh
-    sudo ./linux/zram-setup.sh     # optional: compressed RAM
+### Linux (64-bit)
+
+    ./linux/install.sh               # downloads the official Zen, checks its SHA-256
+    sudo ./linux/zram-setup.sh       # optional: compressed RAM
     ./linux/install.sh --uninstall
 
-Close Zen (Tern) before you install or update.
+Sign in to your Mozilla account to bring your bookmarks, passwords and add-ons.
 
-## Measurements
+## Settings
 
-One Windows laptop: NVIDIA T1200 + Intel UHD, 3440x1440 screen, Bitwarden and
-uBlock on, one YouTube video at 1080p60. RAM is Gecko's own total for all
-processes. Each row is a single run.
+Open `about:config`:
 
-| Case | RAM | Dropped frames |
+| Name | Default | Meaning |
 |---|---|---|
-| Window visible, AV1 | about 1,470 MB | 0 |
-| Window covered, NVIDIA, VP9 | 1,153 MB | 0 of 7,788 |
-| Window covered, Intel, AV1 | 1,279 MB | 39 of 7,737 |
+| `tern.youtube.lite` | true | Lite YouTube. Reload the page after a change |
+| `tern.power` | true | All power savings |
+| `tern.unload.minutes` | 5 | Tabs left this long ago sleep. 0 = never |
+| `tern.unload.keepRecent` | 4 | The last tabs you used never sleep |
+| `tern.downloads.connections` | 1 | Connections per download, up to 12. See below |
+| `tern.downloads.minSizeMB` | 8 | Smaller files always use one connection |
+| `media.mediasource.eviction_threshold.video` | 33554432 | Video buffer in bytes |
 
-- Stock Zen was not measured on this laptop, so these are not savings figures.
-- With AV1 the decoder process used about 36% of one CPU core. With VP9: 0.1%.
-- A 1 GB file on a line of about 130-200 Mbit/s: 12 connections took as long as 1
-  in one run (52 s) and were slower in another. They can only help when the
-  server limits each connection.
+The environment variable `ZEN_TERN_SQUEEZE=0` turns the memory squeezer off. On
+Windows, `max` trims everything all the time: the lowest number, but sluggish.
 
-To measure your own PC, close Zen (Tern) and run:
+**Multi-connection downloads are off by default.** They help only when the server
+limits each connection. On a line of about 130-200 Mbit/s, 12 connections took as
+long as 1 in one test and were slower in another. To try them, set
+`tern.downloads.connections` to 12.
 
-| File in `windows` | What it does |
-|---|---|
-| `update-and-test.cmd` | Installs, then tests YouTube and downloads. Writes `selftest.json` |
-| `compare-gpus.cmd` | Tests both graphics chips of a laptop |
-| `ram.cmd` | Memory of each process now |
-| `test.cmd` | Memory with the squeezer off and on |
+## Measure it yourself (Windows)
+
+Close Zen (Tern) first. The files are in `windows`:
+
+| File | What it does | Time |
+|---|---|---|
+| `compare-stock.cmd` | Plain Zen against Tern, clean profiles. Writes `results\` | 20 min |
+| `update-and-test.cmd` | Installs, then tests YouTube and downloads | 5 min |
+| `compare-gpus.cmd` | Both graphics chips of a laptop | 6 min |
+| `ram.cmd` | Memory of each process now | - |
+| `test.cmd` | Memory with the squeezer off and on | 4 min |
 
 `compare-gpus.cmd` sets the Windows graphics choice for this copy of Zen, then
 removes it. If you stop it halfway, run it again to the end.
 
-## Settings (about:config)
+## Known limits
 
-| Name | Default | Meaning |
-|---|---|---|
-| `tern.power` | true | All power savings |
-| `tern.unload.minutes` | 5 | Tabs left this long ago sleep. 0 = never |
-| `tern.unload.keepRecent` | 4 | The last tabs you used never sleep |
-| `tern.downloads.connections` | 12 | Most connections per download. 1 = normal downloads |
-| `tern.downloads.minSizeMB` | 8 | Smaller files use one connection |
-| `media.mediasource.eviction_threshold.video` | 33554432 | Video buffer in bytes |
-
-Environment variable `ZEN_TERN_SQUEEZE=0` turns the memory squeezer off. On
-Windows, `max` trims everything all the time: the lowest number, but sluggish.
-
-## Good to know
-
+- YouTube changes its page often. If lite mode breaks, set `tern.youtube.lite` to
+  false and open an issue.
 - If a site breaks, click the shield in the address bar to stop blocking there.
 - Settings shows "managed by your organization". That is
   `overlay/distribution/policies.json`, which installs the add-ons.
 - On Windows, memory that is taken back can be written to the page file.
 - DRM video (Netflix and similar) is not a goal.
 
-## Layout
+## How it is built
 
-- `overlay/`: the files added to Zen, the same for both systems
-- `windows/`: installer, launcher and tests
-- `linux/`: installer, launcher and zram setup
+| Path | Content |
+|---|---|
+| `overlay/tern.cfg` | Settings. Zen reads this at start |
+| `overlay/tern/youtube.sys.mjs` | Lite YouTube |
+| `overlay/tern/power.sys.mjs` | Video pausing, redraw rate, AV1 choice |
+| `overlay/tern/downloads.sys.mjs` | Multi-connection downloads |
+| `overlay/tern/boot.sys.mjs` | Tab sleep, memory cleaning, start-up |
+| `overlay/tern/selftest.sys.mjs` | The tests |
+| `windows/`, `linux/` | Installer and launcher for each system |
 
 ## License
 

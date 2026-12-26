@@ -1,6 +1,6 @@
 @echo off
 rem Plain Zen against Zen (Tern). Same Zen, same add-ons, clean test profiles.
-rem Three setups, two rounds, about 25 minutes. Zen opens and closes by itself.
+rem Three setups, two rounds, about 20 minutes. Zen opens and closes by itself.
 rem Results: folder "results". Your own tabs and profile are not used.
 cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 > install-log.txt 2>&1
