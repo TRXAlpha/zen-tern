@@ -22,8 +22,15 @@ const ASK = `(() => {
   try { p.setPlaybackQualityRange("hd1080", "hd1080"); } catch {}
   if (v?.paused) v.play().catch(() => {});
   const q = v?.getVideoPlaybackQuality();
+  // A clean profile may first get the cookie question: say no.
+  if (!v) for (const x of content.document.querySelectorAll("form button, form input[type=submit]"))
+    if (/consent/.test(content.location.host) && /reject|respinge/i.test(x.textContent + x.value + x.getAttribute("aria-label"))) { x.click(); break; }
+  const n = s => content.document.querySelectorAll(s).length;
+  why.nodes = n("*");
+  why.comments = n("ytd-comment-thread-renderer");
+  why.side = n("#related yt-lockup-view-model, #related ytd-compact-video-renderer");
   sendAsyncMessage("Tern:Video", v ? { ...why, paused: v.paused, time: v.currentTime, w: v.videoWidth, h: v.videoHeight,
-    frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, nerd } : null);
+    frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, nerd } : { none: true, host: content.location.host, ...why });
 })()`;
 
 async function procs() {
@@ -91,14 +98,21 @@ async function download(connections) {
 
 export async function run(win, out) {
   const quick = !!Services.env.get("TERN_TEST_QUICK"); // no downloads, closes itself
+  const warm = !!Services.env.get("TERN_TEST_WARM"); // only fetch add-ons and their lists
   const res = { started: new Date().toISOString(), state: "running" };
   const save = () => IOUtils.writeJSON(out, res, { indent: true });
   try {
     await save();
-    await sleep(15000);
-    const g = Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo);
     const { AddonManager } = ChromeUtils.importESModule("resource://gre/modules/AddonManager.sys.mjs");
+    // A clean profile first downloads its add-ons.
+    for (let i = 0; i < 60 && (await AddonManager.getAddonsByTypes(["extension"])).filter(x => x.isActive && !x.isBuiltin && !x.isSystem).length < 2; i++) {
+      await sleep(1000);
+    }
+    await sleep(warm ? 45000 : quick ? 20000 : 15000);
+    const g = Cc["@mozilla.org/gfx/info;1"].getService(Ci.nsIGfxInfo);
     res.info = {
+      mode: Services.env.get("TERN_TEST_MODE") || "tern",
+      lite: P.getBoolPref("tern.youtube.lite", false),
       zen: Services.appinfo.version, os: Services.appinfo.OS, gpu: read(() => g.adapterDescription), gpu2: read(() => g.adapterDescription2),
       ids: read(() => [g.adapterVendorID, g.adapterDeviceID]), gpu2Active: read(() => g.isGPU2Active),
       renderer: win.windowUtils.layerManagerType, fps: P.getIntPref("layout.frame_rate", -1),
@@ -108,6 +122,7 @@ export async function run(win, out) {
       addons: (await AddonManager.getAddonsByTypes(["extension"])).filter(a => a.isActive && !a.isBuiltin && !a.isSystem).map(a => a.name),
       startMs: (() => { const s = Services.startup.getStartupInfo(); return s.firstPaint - s.process; })(),
     };
+    if (warm) throw "warm-up only";
     let a = await procs();
     await sleep(15000);
     res.beforeYouTube = delta(a, await procs());
@@ -128,13 +143,15 @@ export async function run(win, out) {
     await sleep(10000);
     await video(tab.linkedBrowser); // press play, 1080p
     await sleep(30000);
+    res.youtubeFrom = Date.now();
     res.youtube = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < (quick ? 4 : 6); i++) {
       a = await procs();
       await sleep(15000);
       res.youtube.push({ ...delta(a, await procs()), video: await video(tab.linkedBrowser) });
       await save();
     }
+    res.youtubeTo = Date.now();
     try {
       res.codecs = g.CodecSupportInfo;
     } catch {}
@@ -153,8 +170,8 @@ export async function run(win, out) {
     res.after = delta(a, await procs());
     res.state = "done";
   } catch (e) {
-    res.state = "error: " + e + " " + e.stack;
+    res.state = warm ? "warm" : "error: " + e + " " + e.stack;
   }
   await save();
-  if (quick) Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+  if (quick || warm) Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
 }

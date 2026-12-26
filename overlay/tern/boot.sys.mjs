@@ -1,6 +1,7 @@
 /* Tern for Zen: downloader + memory rules. No interface changes. */
 import { clearTimeout, setInterval, setTimeout } from "resource://gre/modules/Timer.sys.mjs";
 import * as power from "chrome://tern/content/power.sys.mjs";
+import * as youtube from "chrome://tern/content/youtube.sys.mjs";
 const P = Services.prefs;
 
 // Gecko forwards this to every page process: collect garbage, drop decoded
@@ -49,6 +50,7 @@ export function sleepIdleTabs(now = Date.now()) {
 
 function onWindow(win) {
   power.watchWindow(win);
+  youtube.watchWindow(win);
   win.gBrowser?.addTabsProgressListener({
     onStateChange(browser, progress, req, flags) {
       const L = Ci.nsIWebProgressListener;
@@ -71,18 +73,19 @@ function blockTrackersOnce() {
 }
 
 let started = false;
-export function boot() {
+export function boot(stock = false) {
   Services.obs.addObserver(win => {
     try {
-      onWindow(win);
+      if (!stock) onWindow(win);
       if (started) return;
       started = true;
-      blockTrackersOnce();
+      if (!stock) blockTrackersOnce();
       const test = Services.env.get("TERN_TEST");
       if (test) {
         Services.env.set("TERN_TEST", "");
         ChromeUtils.importESModule("chrome://tern/content/selftest.sys.mjs").run(win, test);
       }
+      if (stock) return;
       power.start(win).catch(e => console.error("Tern power:", e));
       ChromeUtils.importESModule("chrome://tern/content/downloads.sys.mjs").install();
       setInterval(() => sleepIdleTabs(), 60000);

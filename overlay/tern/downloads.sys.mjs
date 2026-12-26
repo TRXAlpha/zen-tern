@@ -110,7 +110,7 @@ function probe(download, at = 0) {
 
 async function eligible(download) {
   if (!/^https?:/i.test(download.source.url)) return null;
-  if (pref("tern.downloads.connections", 12) < 2) return null;
+  if (pref("tern.downloads.connections", 1) < 2) return null;
   const info = await probe(download);
   if (!info || !info.validator) return null; // cannot prove all parts match
   if (info.total < pref("tern.downloads.minSizeMB", 8) * MB) return null;
@@ -128,7 +128,7 @@ class Job {
     this.download = saver.download;
     this.path = sidePath(this.download);
     this.workers = new Set();
-    this.limit = pref("tern.downloads.connections", 12);
+    this.limit = pref("tern.downloads.connections", 1);
     this.max = Math.min(4, this.limit); // grows while it helps
     this.rate = 0;
     this.dead = false;
@@ -370,7 +370,7 @@ async function race(saver, copySaver, original, stopOriginal, setProgress, setPr
   const trial = (async () => {
     const gone = () => over || st.canceled;
     const min = pref("tern.downloads.minSizeMB", 8) * MB;
-    if (pref("tern.downloads.connections", 12) < 2 || !/^https?:/i.test(d.source.url)) return false;
+    if (pref("tern.downloads.connections", 1) < 2 || !/^https?:/i.test(d.source.url)) return false;
     for (let i = 0; !bytes && i < 60; i++) {
       await sleep(250);
       if (gone()) return false;

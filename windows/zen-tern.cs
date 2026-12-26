@@ -302,6 +302,41 @@ static class Tern
         return 0;
     }
 
+    // Zen tests itself. Beside it, write down every 5 s what Task Manager shows.
+    static int SelfTest(string file)
+    {
+        bool stock = Environment.GetEnvironmentVariable("TERN_TEST_MODE") == "stock";
+        bool run = true;
+        var t = new Thread(delegate()
+        {
+            var rows = new StringBuilder("unix_ms,task_manager_mb,working_set_mb,processes\r\n");
+            while (run)
+            {
+                Thread.Sleep(5000);
+                try
+                {
+                    double[] s = Sample(null);
+                    long ms = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalMilliseconds;
+                    rows.Append(ms).Append(',').Append((long)s[0]).Append(',').Append((long)s[2]).Append(',').Append((long)s[4]).Append("\r\n");
+                    File.WriteAllText(file + ".ram.csv", rows.ToString());
+                }
+                catch (Exception) { }
+            }
+        });
+        t.IsBackground = true;
+        t.Start();
+        if (stock)
+        {
+            StartZen(new string[0]);
+            Thread.Sleep(5000);
+            for (int empty = 0; empty < 2; empty = Mine().Count == 0 ? empty + 1 : 0) Thread.Sleep(5000);
+        }
+        else Launch(new string[0]);
+        run = false;
+        t.Join(8000);
+        return 0;
+    }
+
     static string Ask(string q) { Console.Write(q); return Console.ReadLine(); }
 
     [STAThread]
@@ -315,7 +350,7 @@ static class Tern
         {
             if (Mine().Count > 0) { File.WriteAllText(args[1], "{\"state\": \"error: Zen (Tern) was already open\"}"); return 1; }
             Environment.SetEnvironmentVariable("TERN_TEST", args[1]); // Zen inherits it and tests itself
-            return Launch(new string[0]);
+            return SelfTest(args[1]);
         }
         return Launch(args);
     }
