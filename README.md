@@ -50,8 +50,18 @@ A 1 GB file from a public server (OVH), on a cloud machine, two runs each: 59 an
 63 s with one connection, 16 and 19 s with six. All four files had the same
 checksum.
 
-An earlier build allowed 16 connections. On another line, that server stopped
-answering during such a test, so the limit is now six.
+The same file on a Windows laptop with a line of about 900 Mbit/s:
+
+| | 1 connection | Up to 6 |
+|---|---|---|
+| Round 1 | 24 s | 13 s |
+| Round 2 | 63 s | 61 s |
+
+In round 2 the server was slow for both, while the line was still at full speed.
+When a server limits the total for your address, more connections do not help.
+
+An earlier build allowed 16 connections. The server stopped answering that laptop
+during such a test, so the limit is now six.
 
 ## What it does
 
