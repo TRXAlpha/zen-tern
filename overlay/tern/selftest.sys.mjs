@@ -12,7 +12,7 @@ const read = f => {
   }
 };
 const VIDEO = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
-const FILE = "https://proof.ovh.net/files/1Gb.dat";
+const FILE = "https://fsn1-speed.hetzner.com/1GB.bin";
 const ASK = `(() => {
   const v = content.document.querySelector("video");
   const p = content.wrappedJSObject.document.getElementById("movie_player");
@@ -72,7 +72,7 @@ function video(browser) {
 
 async function download(connections) {
   const def = P.getDefaultBranch("");
-  const old = P.getIntPref("tern.downloads.connections", 12);
+  const old = P.getIntPref("tern.downloads.connections", 6);
   const path = PathUtils.join(PathUtils.tempDir, `tern-test-${connections}.bin`);
   def.setIntPref("tern.downloads.connections", connections);
   const d = await Downloads.createDownload({ source: FILE, target: path });
@@ -85,12 +85,13 @@ async function download(connections) {
     await sleep(1000);
     peak = Math.max(peak, d.currentBytes - last);
     last = d.currentBytes;
-    if (Date.now() - t > 60000 || error) break;
+    if (Date.now() - t > 150000 || error) break;
   }
   const s = (Date.now() - t) / 1000;
   const r = { connections, mb: Math.round(d.currentBytes / 1e6), secs: +s.toFixed(1), avgMBs: Math.round(d.currentBytes / 1e6 / s), peakMBs: Math.round(peak / 1e6), done: d.succeeded, error };
   if (!d.succeeded) await d.finalize(true).catch(() => {});
   await run;
+  if (r.done) r.sha256 = (await IOUtils.computeHexDigest(path, "sha256")).slice(0, 16);
   await IOUtils.remove(path, { ignoreAbsent: true }).catch(() => {});
   def.setIntPref("tern.downloads.connections", old);
   return r;
@@ -123,6 +124,18 @@ export async function run(win, out) {
       startMs: (() => { const s = Services.startup.getStartupInfo(); return s.firstPaint - s.process; })(),
     };
     if (warm) throw "warm-up only";
+    if (Services.env.get("TERN_TEST_DOWNLOADS")) {
+      res.downloads = [];
+      for (const n of [1, 6, 6, 1]) {
+        res.downloads.push(await download(n));
+        await save();
+        if (res.downloads.at(-1).error) break; // do not hammer a server that says no
+        await sleep(10000);
+      }
+      res.state = "done";
+      await save();
+      return Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+    }
     let a = await procs();
     await sleep(15000);
     res.beforeYouTube = delta(a, await procs());
@@ -161,7 +174,7 @@ export async function run(win, out) {
     def.setBoolPref("media.block-autoplay-until-in-foreground", true);
 
     res.downloads = [];
-    for (const n of quick ? [] : [1, 12]) {
+    for (const n of quick ? [] : [1, 6]) {
       res.downloads.push(await download(n));
       await save();
     }

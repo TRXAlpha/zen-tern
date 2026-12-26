@@ -1,7 +1,14 @@
-/* Tern downloader. Gecko's normal download always starts first and keeps going.
- * If the file is big enough, a trial with parallel range requests writes to a
- * side file. Only if the trial is clearly faster does it take over; otherwise
- * it is dropped and the normal download never notices. */
+/* Tern downloader: many connections for one file, without wasted data.
+ * The browser's normal download starts at once and is connection 1. Helpers
+ * fetch later parts of the file at the same time. When the normal stream
+ * reaches the place where the helpers began, its bytes are copied into their
+ * file and it is replaced by a helper. If the server does not play along, the
+ * helpers are dropped and the normal download goes on as if nothing happened.
+ *
+ * It starts with four connections and adds more only while they make the
+ * download faster. This way of growing, and never throwing the first stream
+ * away, come from hyperdownload by gelenmedya (MIT),
+ * https://github.com/gelenmedya/hyperdownload. The code here is our own. */
 import {
   DownloadCopySaver,
   DownloadLegacySaver,
@@ -16,9 +23,17 @@ const MB = 1048576;
 const MIN_SPLIT = 2 * MB; // never split a remainder smaller than twice this
 const STALL_MS = 10000; // data stopped
 const CONNECT_MS = 6000; // no answer at all
+const START = 4; // connections at first
+const MOST = 16; // never more, whatever the setting
+const USUAL = 6; // what browsers use per server; more can get you blocked
+const PATIENCE = 12; // tries in a row that brought nothing
+const GROW_MS = 2000; // how long to watch an added connection
+const GROW_GAIN = 1.1; // it must bring 10%
+const CHECK = 65536; // bytes compared where the two streams meet
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const sidePath = d => d.target.path + ".tern";
 const pref = (n, d) => Services.prefs.getIntPref(n, d);
+const most = () => Math.min(MOST, pref("tern.downloads.connections", USUAL));
 
 /** Same request a normal Gecko download makes, plus a Range header. */
 async function openRange(download, from, to, validator, listener, pinned = true) {
@@ -110,7 +125,7 @@ function probe(download, at = 0) {
 
 async function eligible(download) {
   if (!/^https?:/i.test(download.source.url)) return null;
-  if (pref("tern.downloads.connections", 1) < 2) return null;
+  if (most() < 2) return null;
   const info = await probe(download);
   if (!info || !info.validator) return null; // cannot prove all parts match
   if (info.total < pref("tern.downloads.minSizeMB", 8) * MB) return null;
@@ -123,31 +138,41 @@ async function eligible(download) {
 class FallBack extends Error {}
 
 class Job {
-  constructor(saver, info, setProgress) {
-    Object.assign(this, { saver, info, setProgress });
+  /** `head`: the first bytes, which the normal stream still brings. */
+  constructor(saver, info, setProgress, head = 0, base = 0) {
+    Object.assign(this, { saver, info, setProgress, head, base });
     this.download = saver.download;
     this.path = sidePath(this.download);
     this.workers = new Set();
-    this.limit = pref("tern.downloads.connections", 1);
-    this.max = Math.min(4, this.limit); // grows while it helps
-    this.rate = 0;
+    this.limit = most() - (head ? 1 : 0);
+    this.max = Math.max(1, Math.min(START - (head ? 1 : 0), this.limit));
     this.dead = false;
     this.fails = 0;
     this.last = 0;
     this.done = Promise.withResolvers();
     this.done.promise.catch(() => {});
     const old = saver._ternState;
-    if (old && old.total === info.total && old.validator === info.validator && old.path === this.path) {
+    if (!head && old && old.total === info.total && old.validator === info.validator && old.path === this.path) {
       this.todo = old.todo; // resume after pause
     } else {
-      const n = Math.min(this.max, Math.max(1, Math.floor(info.total / MIN_SPLIT)));
-      const size = Math.ceil(info.total / n);
+      const rest = info.total - head;
+      const n = Math.min(this.max, Math.max(1, Math.floor(rest / MIN_SPLIT)));
+      const size = Math.ceil(rest / n);
       this.todo = [];
-      for (let a = 0; a < info.total; a += size) {
-        this.todo.push({ pos: a, end: Math.min(a + size, info.total) });
+      for (let at = head; at < info.total; at += size) {
+        this.todo.push({ pos: at, end: Math.min(at + size, info.total) });
       }
     }
-    this.got = info.total - this.todo.reduce((s, r) => s + r.end - r.pos, 0);
+    this.got = info.total - head - this.todo.reduce((sum, r) => sum + r.end - r.pos, 0);
+  }
+
+  /** The normal stream's bytes are in our file now. */
+  headDone() {
+    this.got += this.head;
+    this.head = 0;
+    this.limit++;
+    this.max++;
+    this.pump();
   }
 
   progress(force) {
@@ -160,29 +185,50 @@ class Job {
   run() {
     this.progress(true);
     this.pump();
-    let mark = this.got;
-    let at = Date.now();
-    // A connection that goes silent is dropped and its range is asked again.
+    let mark = this.got, at = Date.now(), before = 0, was = 0, misses = 0, slow = 0;
     this.watch = setInterval(() => {
       const now = Date.now();
+      // A connection that goes silent is dropped and its range is asked again.
       for (const w of this.workers) {
         if (now - w.seen > (w.live ? STALL_MS : CONNECT_MS)) w.ch?.cancel(Cr.NS_BINDING_ABORTED);
       }
-      // Add connections only while each step makes the download faster.
+      if (this.head) {
+        mark = this.got;
+        at = now;
+        return;
+      }
+      if (now - at < GROW_MS) return;
       const rate = (this.got - mark) / ((now - at) / 1000);
       mark = this.got;
       at = now;
-      if (rate > this.rate * 1.08 && this.workers.size >= this.max && this.max < this.limit) {
-        this.max = Math.min(this.max * 2, this.limit);
-        this.pump();
+      // Some servers and routers slow down when there are many connections.
+      slow = this.base && rate < this.base * 0.6 ? slow + 1 : 0;
+      if (slow >= 2 && this.max > 1) {
+        this.limit = this.max = 1;
+        misses = 2;
+        [...this.workers].slice(1).forEach(w => w.ch?.cancel(Cr.NS_BINDING_ABORTED));
+        return;
       }
-      this.rate = rate;
-    }, 1000);
+      if (misses >= 2) return;
+      // Every connection brings its full share: the server limits each one,
+      // so add half as many again. A smaller gain: one more. None: stop.
+      let add = Math.ceil(this.max / 2);
+      if (before) {
+        misses = rate < before * GROW_GAIN ? misses + 1 : 0;
+        if (rate - before < before * (this.max / was - 1) * 0.7) add = 1;
+      }
+      const left = this.info.total - this.got;
+      if (misses >= 2 || this.max >= this.limit || left < 2 * MIN_SPLIT * (this.max + 1)) return;
+      before = rate;
+      was = this.max;
+      this.max = Math.min(this.limit, this.max + add);
+      this.pump();
+    }, 500);
     return this.done.promise.finally(() => clearInterval(this.watch));
   }
 
   pump() {
-    if (this.dead) return;
+    if (this.dead || Date.now() < (this.quiet || 0) - 50) return;
     while (this.workers.size < this.max) {
       let r = this.todo.shift();
       if (!r) {
@@ -198,7 +244,7 @@ class Job {
       }
       this.fetch(r);
     }
-    if (!this.workers.size && !this.todo.length) {
+    if (!this.workers.size && !this.todo.length && !this.head) {
       if (this.got === this.info.total) this.finish();
       else this.stop(new FallBack("size mismatch"));
     }
@@ -258,10 +304,11 @@ class Job {
           if (!w) return this.stop(this.diskError(new Error("short write")));
           n -= w;
           r.pos += w;
-          this.got += w;
+            this.got += w;
         }
         if (r.pos >= r.end) req.cancel(Cr.NS_BINDING_ABORTED); // range was split
         r.seen = Date.now();
+        this.fails = 0;
         this.progress();
       },
       onStopRequest: () => {
@@ -286,8 +333,14 @@ class Job {
         // Server refused this connection: use fewer.
         this.limit = this.max = Math.max(1, Math.min(this.max, this.workers.size));
       }
-      if (++this.fails > 40) return this.stop(new DownloadError({ result: Cr.NS_ERROR_NET_INTERRUPT, inferCause: true }));
-      const wait = ok ? 200 : 1000;
+      // Several in a row without a byte: the server may be blocking us. Wait
+      // longer each time, with one connection. A give-up can be resumed.
+      if (++this.fails > PATIENCE) return this.stop(new DownloadError({ result: Cr.NS_ERROR_NET_INTERRUPT, inferCause: true }));
+      const wait = this.fails < 4 ? (ok ? 200 : 1000) : Math.min(15000, 1000 * 2 ** (this.fails - 3));
+      if (this.fails >= 4) {
+        this.max = this.limit = 1;
+        this.quiet = Date.now() + wait;
+      }
       setTimeout(() => this.pump(), wait);
       return;
     }
@@ -355,62 +408,129 @@ async function finishJob(saver, job, setProps) {
 
 const dropSide = d => IOUtils.remove(sidePath(d), { ignoreAbsent: true }).catch(() => {});
 
-/** Run Gecko's download and, beside it, the trial. */
+/** Copy the first `end` bytes of the normal download into our file. */
+async function copyHead(from, to, end) {
+  const f = Cc["@mozilla.org/network/file-output-stream;1"].createInstance(Ci.nsIFileOutputStream);
+  f.init(new FileUtils.File(to), 0x02 | 0x08, 0o600, 0); // write | create, no truncate
+  const out = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
+  out.setOutputStream(f);
+  try {
+    let tail = null;
+    for (let at = 0; at < end; ) {
+      const part = await IOUtils.read(from, { offset: at, maxBytes: Math.min(MB, end - at) });
+      if (!part.length) return null;
+      out.writeByteArray(part);
+      at += part.length;
+      tail = part;
+    }
+    return tail;
+  } finally {
+    out.close();
+  }
+}
+
+/** Bytes `from` to `end` from the server, to compare with the copy. */
+function fetchBytes(download, info, from, end) {
+  return new Promise(resolve => {
+    const parts = [];
+    let ok = false;
+    openRange(download, from, end - 1, info.validator, {
+      onStartRequest(req) {
+        try {
+          const got = readRange(req.QueryInterface(Ci.nsIHttpChannel));
+          ok = !!got && got.from === from && got.total === info.total;
+        } catch {}
+      },
+      onDataAvailable(req, stream, off, n) {
+        if (!ok) return req.cancel(Cr.NS_BINDING_ABORTED);
+        const bin = Cc["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
+        bin.setInputStream(stream);
+        parts.push(...bin.readByteArray(n));
+      },
+      onStopRequest: () => resolve(ok && parts.length === end - from ? parts : null),
+    }).catch(() => resolve(null));
+  });
+}
+
+/** Run Gecko's download as connection 1, and the helpers beside it. */
 async function race(saver, copySaver, original, stopOriginal, setProgress, setProps) {
   const d = saver.download;
   const st = (saver._ternRace = { canceled: false, job: null, won: false });
   let bytes = 0, total = 0, over = false;
+  const report = p => {
+    const j = st.job;
+    if (j && !j.dead && j.head) setProgress(Math.min(bytes, j.head) + j.got, j.info.total, p);
+    else setProgress(bytes, total, p);
+  };
   const running = original((b, t, p) => {
     bytes = b;
     total = t;
-    if (!st.won) setProgress(b, t, p);
+    if (!st.won) report(p);
   }).finally(() => (over = true));
   running.catch(() => {});
 
-  const trial = (async () => {
+  const helpers = (async () => {
     const gone = () => over || st.canceled;
     const min = pref("tern.downloads.minSizeMB", 8) * MB;
-    if (pref("tern.downloads.connections", 1) < 2 || !/^https?:/i.test(d.source.url)) return false;
-    for (let i = 0; !bytes && i < 60; i++) {
-      await sleep(250);
+    if (most() < 2 || !/^https?:/i.test(d.source.url)) return false;
+    for (let i = 0; !bytes && i < 150; i++) {
+      await sleep(100);
       if (gone()) return false;
     }
-    await sleep(500);
-    let b0 = bytes, t0 = Date.now();
-    await sleep(1000);
-    let base = (bytes - b0) / ((Date.now() - t0) / 1000);
-    if (gone() || !bytes || (total > 0 && total < min)) return false;
-    if (total > 0 && (total - bytes) / Math.max(base, 1) < 5) return false; // nearly done anyway
-    b0 = bytes;
-    t0 = Date.now();
+    if (total > 0 && total < min) return false;
+    const b0 = bytes, t0 = Date.now();
     const info = await Promise.race([eligible(d), sleep(8000).then(() => null)]);
-    if (gone() || !info || (total > 0 && total !== info.total)) return false;
-    if (Date.now() - t0 > 500) base = Math.max(base, (bytes - b0) / ((Date.now() - t0) / 1000));
+    const answer = (Date.now() - t0) / 2000; // seconds for one request
+    // The size must agree. It would not if the normal stream were compressed.
+    if (gone() || !info || total !== info.total) return false;
+    if (Date.now() - t0 < 700) await sleep(700 - (Date.now() - t0));
+    const base = (bytes - b0) / ((Date.now() - t0) / 1000);
+    if (gone() || (total - bytes) / Math.max(base, 1) < 3) return false; // nearly done anyway
 
+    const lead = Math.min(64 * MB, Math.max(4 * MB, base * (2 + 3 * answer)));
+    const cut = Math.floor((bytes + lead) / MB) * MB;
+    if (cut > total - 2 * MIN_SPLIT) return false;
+    // Fetched first, so that a limit on connections does not hit it later.
+    const want = await Promise.race([fetchBytes(d, info, cut - CHECK, cut), sleep(4000).then(() => null)]);
+    if (gone() || !want) return false;
     await dropSide(d);
-    const job = (st.job = new Job(copySaver, info, () => {}));
+    const job = (st.job = new Job(copySaver, info, () => report(false), cut, base));
     job.run().catch(() => {});
-    let prev = 0;
-    for (let i = 1; i <= 12 && !job.dead; i++) {
-      const t = Date.now();
-      await sleep(1000);
-      if (gone()) break;
-      const rate = (job.got - prev) / ((Date.now() - t) / 1000);
-      prev = job.got;
-      if (i >= 2 && rate > base * 1.3 && (info.total - job.got) / rate < (info.total - bytes) / Math.max(base, 1)) {
-        return true;
-      }
+    const helped = Date.now(), had = bytes;
+    while (bytes < cut) {
+      await sleep(50);
+      if (gone() || job.dead) return false;
     }
-    return job.dead && job.got === info.total && !gone();
-  })().catch(e => (console.error("Tern trial:", e), false));
+    // Did the helpers really bring data, and is the line not slower with them?
+    const secs = (Date.now() - helped) / 1000;
+    if (![...job.workers].some(w => w.live) || job.got < CHECK) return false;
+    if ((job.got + bytes - had) / secs < base * 0.7) return false;
 
-  const won = await Promise.race([trial, running.then(() => false, () => false)]);
+    // Take over the first part from the normal stream.
+    const from = [d.target.partFilePath, d.target.path].filter(Boolean);
+    let tail = null;
+    for (let i = 0; i < 40 && !tail; i++) {
+      if (gone() || job.dead) return false;
+      for (const f of from) {
+        const size = await IOUtils.stat(f).then(x => x.size, () => 0);
+        if (size >= cut && (tail = await copyHead(f, job.path, cut).catch(() => null))) break;
+      }
+      if (!tail) await sleep(50);
+    }
+    if (gone() || job.dead || !tail) return false;
+    const n = Math.min(want.length, tail.length);
+    for (let i = 1; i <= n; i++) if (want[want.length - i] !== tail[tail.length - i]) return false;
+    return true;
+  })().catch(e => (console.error("Tern helpers:", e), false));
+
+  const won = await Promise.race([helpers, running.then(() => false, () => false)]);
   if (!won || over || st.canceled) {
-    st.canceled ||= over; // stop a trial that is still going
-    await st.job?.stop(new FallBack("not faster"));
+    const job = st.job;
+    st.canceled ||= over; // stop helpers that are still going
+    await job?.stop(new FallBack("not used"));
     copySaver._ternState = null;
-    if (st.job) await dropSide(d);
-    // The trial may have lost while Gecko is still busy: just wait for it.
+    if (job) await dropSide(d);
+    // Gecko may still be busy: just wait for it.
     try {
       return await running;
     } finally {
@@ -420,11 +540,12 @@ async function race(saver, copySaver, original, stopOriginal, setProgress, setPr
 
   st.won = true;
   const { job } = st;
+  let shown = Math.min(bytes, job.head) + job.got;
+  job.setProgress = (b, t, p) => setProgress((shown = Math.max(shown, Math.min(b, t))), t, p);
   stopOriginal();
   await running.catch(() => {});
+  job.headDone();
   try {
-    const floor = bytes;
-    job.setProgress = (b, t, p) => setProgress(Math.max(b, Math.min(floor, t)), t, p);
     if (!st.canceled) await job.done.promise;
     if (st.canceled) throw new DownloadError({ message: "Saver canceled." });
     await finishJob(copySaver, job, setProps);

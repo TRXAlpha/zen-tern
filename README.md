@@ -30,9 +30,26 @@ What this means:
   difference is smaller: 1,312 MB against 1,165 MB, or 11%.
 - No setup dropped a frame.
 
-Limits of the test: one laptop (NVIDIA T1200, 3440x1440), two runs, and other
+Limits of this test: one laptop (NVIDIA T1200, 3440x1440), two runs, and other
 windows covered Zen, which helps Tern because it only trims the main process in
 the background. Run it on your own PC: `windows\compare-stock.cmd`.
+
+### Downloads
+
+Test server on the same machine, 600 MB file, checksum correct every time:
+
+| Server | Plain Zen | Tern |
+|---|---|---|
+| Limits each connection to 10 MB/s | 60 s | 13 s |
+| Allows only 3 connections | 60 s | 30 s |
+| No limit | 1.2 s | 1.2 s |
+| Refuses extra connections | 60 s | 60 s |
+| Blocks you for 20 s at 5 connections | not tested | 72 s, complete |
+
+A 1 GB file from a public server took 47-49 s with one connection and 15 s with
+an earlier build that allowed 16. **Sixteen is too many for real use:** on another
+line, that same server stopped answering during such a test. That is why the
+limit is six.
 
 ## What it does
 
@@ -47,6 +64,14 @@ the background. Run it on your own PC: `windows\compare-stock.cmd`.
 - Tabs you left 5 minutes ago go to sleep. The last 4 you used stay awake.
 - Memory of idle processes goes back to the system. The tab in use and a playing
   video are not touched.
+
+**Downloads**
+- Large files come over several connections: four at first, then more only while
+  they make it faster, six at most.
+- The browser's normal download is connection 1, so no data is fetched twice. If
+  a server does not play along, that download just goes on.
+- A connection that is done takes half of the largest part left. Pause and resume
+  work. When a server refuses, it waits longer each time instead of hammering.
 
 **Power**
 - Silent videos in hidden tabs are paused, and go on when you return.
@@ -89,17 +114,12 @@ Open `about:config`:
 | `tern.power` | true | All power savings |
 | `tern.unload.minutes` | 5 | Tabs left this long ago sleep. 0 = never |
 | `tern.unload.keepRecent` | 4 | The last tabs you used never sleep |
-| `tern.downloads.connections` | 1 | Connections per download, up to 12. See below |
+| `tern.downloads.connections` | 6 | Most connections per download, up to 16. 1 = normal downloads |
 | `tern.downloads.minSizeMB` | 8 | Smaller files always use one connection |
 | `media.mediasource.eviction_threshold.video` | 33554432 | Video buffer in bytes |
 
 The environment variable `ZEN_TERN_SQUEEZE=0` turns the memory squeezer off. On
 Windows, `max` trims everything all the time: the lowest number, but sluggish.
-
-**Multi-connection downloads are off by default.** They help only when the server
-limits each connection. On a line of about 130-200 Mbit/s, 12 connections took as
-long as 1 in one test and were slower in another. To try them, set
-`tern.downloads.connections` to 12.
 
 ## Measure it yourself (Windows)
 
@@ -109,6 +129,7 @@ Close Zen (Tern) first. The files are in `windows`:
 |---|---|---|
 | `compare-stock.cmd` | Plain Zen against Tern, clean profiles. Writes `results\` | 20 min |
 | `update-and-test.cmd` | Installs, then tests YouTube and downloads | 5 min |
+| `test-downloads.cmd` | 1 GB file, 1 connection against 6. Uses 4 GB of traffic | 3 min |
 | `compare-gpus.cmd` | Both graphics chips of a laptop | 6 min |
 | `ram.cmd` | Memory of each process now | - |
 | `test.cmd` | Memory with the squeezer off and on | 4 min |
@@ -137,6 +158,13 @@ removes it. If you stop it halfway, run it again to the end.
 | `overlay/tern/boot.sys.mjs` | Tab sleep, memory cleaning, start-up |
 | `overlay/tern/selftest.sys.mjs` | The tests |
 | `windows/`, `linux/` | Installer and launcher for each system |
+
+## Credits
+
+The way the downloader grows, and never throws the first stream away, comes from
+[hyperdownload](https://github.com/gelenmedya/hyperdownload) by gelenmedya (MIT).
+The code here is written for Gecko and is our own. If you want torrents, a queue
+or a download window on Windows, use hyperdownload itself.
 
 ## License
 
