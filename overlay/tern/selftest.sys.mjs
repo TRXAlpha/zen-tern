@@ -100,6 +100,7 @@ async function download(connections) {
 export async function run(win, out) {
   const quick = !!Services.env.get("TERN_TEST_QUICK"); // no downloads, closes itself
   const warm = !!Services.env.get("TERN_TEST_WARM"); // only fetch add-ons and their lists
+  const samples = Number(Services.env.get("TERN_TEST_SAMPLES")) || (quick ? 4 : 6); // 15 s each
   const res = { started: new Date().toISOString(), state: "running" };
   const save = () => IOUtils.writeJSON(out, res, { indent: true });
   try {
@@ -158,7 +159,7 @@ export async function run(win, out) {
     await sleep(30000);
     res.youtubeFrom = Date.now();
     res.youtube = [];
-    for (let i = 0; i < (quick ? 4 : 6); i++) {
+    for (let i = 0; i < samples; i++) {
       a = await procs();
       await sleep(15000);
       res.youtube.push({ ...delta(a, await procs()), video: await video(tab.linkedBrowser) });

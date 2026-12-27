@@ -4,3 +4,4 @@ install-log.txt
 zen-tern-test.txt
 *.exe
 windows/results/
+linux/results-battery/
