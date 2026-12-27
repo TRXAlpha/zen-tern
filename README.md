@@ -11,6 +11,8 @@ your own Zen, with its own profile. Windows and Linux.
 
 ## Results
 
+![RAM with one YouTube video: plain Zen 888 MB, Tern 671 MB](docs/ram.svg)
+
 One 1080p60 YouTube video playing. Same Zen 1.28b, same add-ons (uBlock Origin,
 Bitwarden), clean profiles, two runs each. RAM is what Task Manager shows for all
 Zen processes together.

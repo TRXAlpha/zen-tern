@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 250" role="img" aria-label="RAM with one YouTube video: plain Zen 888 MB, Tern with normal YouTube 856 MB, Tern with lite YouTube 671 MB" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="760" height="250" rx="8" fill="#0d1117"/>
+<text x="24" y="36" fill="#f0f6fc" font-size="18" font-weight="600">RAM with one 1080p60 YouTube video</text>
+<text x="24" y="84" fill="#f0f6fc" font-size="14">Plain Zen</text>
+<rect x="224" y="62" width="400" height="32" rx="4" fill="#8b949e"/>
+<text x="634" y="84" fill="#f0f6fc" font-size="15" font-weight="600">888 MB</text>
+<text x="24" y="136" fill="#f0f6fc" font-size="14">Tern, normal YouTube</text>
+<rect x="224" y="114" width="386" height="32" rx="4" fill="#8b949e"/>
+<text x="620" y="136" fill="#f0f6fc" font-size="15" font-weight="600">856 MB</text>
+<text x="24" y="188" fill="#f0f6fc" font-size="14">Tern, lite YouTube (default)</text>
+<rect x="224" y="166" width="302" height="32" rx="4" fill="#2f81f7"/>
+<text x="536" y="188" fill="#f0f6fc" font-size="15" font-weight="600">671 MB</text>
+<text x="24" y="232" fill="#9198a1" font-size="12">Average of two runs on one laptop, all Zen processes in Task Manager. By Gecko's own count the gap is 11%, not 24%.</text>
+</svg>
